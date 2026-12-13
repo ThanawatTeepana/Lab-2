@@ -2,7 +2,8 @@
 // main.ts ไม่มีกฎของระบบเอง ทุกปุ่มเรียกฟังก์ชันใน borrowRules.ts
 // ลำดับทุกครั้ง: event → กฎ → saveItems → render
 import type { Equipment } from "../types";
-import { loadItems } from "../data/store";
+import { loadItems, saveItems } from "../data/store";
+import { addItem, borrowItem, listAvailable, removeItem, returnItem } from "../domain/borrowRules";
 // CP5–CP6: import ฟังก์ชันที่ต้องใช้เพิ่ม เช่น
 // import { listAvailable, borrowItem } from "../domain/borrowRules";
 // import { saveItems } from "../data/store";
@@ -16,9 +17,14 @@ const USER_ID = "ก้อง";
 const list = document.querySelector("#equipment-list");
 const summary = document.querySelector("#summary");
 const message = document.querySelector("#message");
+const form = document.querySelector("#add-form");
+const input = document.querySelector("#new-name");
 if (!(list instanceof HTMLUListElement)) throw new Error("ไม่พบ <ul id=\"equipment-list\">");
 if (!(summary instanceof HTMLParagraphElement)) throw new Error("ไม่พบ <p id=\"summary\">");
 if (!(message instanceof HTMLParagraphElement)) throw new Error("ไม่พบ <p id=\"message\">");
+if (!(form instanceof HTMLFormElement)) throw new Error("ไม่พบ <form id=\"add-form\">");
+if (!(input instanceof HTMLInputElement)) throw new Error("ไม่พบ <input id=\"new-name\">");
+
 // CP6: หา #add-form (HTMLFormElement) และ #new-name (HTMLInputElement) แบบเดียวกัน
 
 // ---------- state ----------
@@ -38,8 +44,39 @@ const showMessage = (text: string, kind: "error" | "info" = "error"): void => {
 };
 
 // ---------- CP5 render ----------
+const makeButton = (label: string, action: string, id: number): HTMLButtonElement => {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = label;
+  button.dataset.action = action;
+  button.dataset.id = String(id);
+  return button;
+};
+
 const render = (current: readonly Equipment[]): void => {
-  summary.textContent = `มีอุปกรณ์ ${current.length} รายการ`;
+  summary.textContent = `มีอุปกรณ์ ${current.length} รายการ · ว่าง ${listAvailable(current).length}`;
+
+  list.replaceChildren();
+  for (const item of current) {
+    const li = document.createElement("li");
+
+    const text = document.createElement("span");
+    text.textContent =
+      item.status === "available"
+        ? `${item.name} · ว่าง`
+        : `${item.name} · ${item.borrowedBy ?? "ไม่ทราบ"}ยืม`;
+    li.append(text);
+
+    if (item.status === "available") {
+      li.append(makeButton("ยืม", "borrow", item.id));
+    } else {
+      li.append(makeButton("คืน", "return", item.id));
+    }
+    li.append(makeButton("ลบ", "remove", item.id));
+
+    list.append(li);
+  }
+};
 
   // CP5: วาดรายการอุปกรณ์ใน list (ต่อยอดจาก Lab 1 CP5 ที่ใช้ for...of + createElement("li"))
   // 1. list.replaceChildren() ล้างของเก่าก่อน
@@ -50,7 +87,6 @@ const render = (current: readonly Equipment[]): void => {
   //    - ทุกปุ่มใส่ dataset.id = String(item.id)
   // 3. ใช้ textContent เท่านั้น ห้ามใช้ innerHTML กับชื่ออุปกรณ์ (XSS)
   // 4. summary บอกจำนวนที่ว่างด้วย เช่น "มีอุปกรณ์ 4 รายการ · ว่าง 2" (ใช้ listAvailable)
-};
 
 // ---------- CP6 event ----------
 // ฟอร์มเพิ่ม:
@@ -67,6 +103,42 @@ const render = (current: readonly Equipment[]): void => {
 // ทุก event ห่อด้วย try/catch แล้วแสดงข้อความ error บนหน้าจอ
 //   catch (err) { showMessage(err instanceof Error ? err.message : "เกิดข้อผิดพลาด") }
 // ทำสำเร็จให้ showMessage("") เพื่อซ่อนข้อความเก่า
+
+// ทุก event ทำลำดับเดียวกัน: เรียกกฎ → saveItems → render → ซ่อนข้อความเก่า
+// ถ้ากฎ throw จะไปที่ catch แล้วแสดงข้อความ ไม่แก้ items
+const apply = (update: () => Equipment[]): boolean => {
+  try {
+    items = update();
+    saveItems(items);
+    render(items);
+    showMessage("");
+    return true;
+  } catch (err) {
+    showMessage(err instanceof Error ? err.message : "เกิดข้อผิดพลาด");
+    return false;
+  }
+};
+
+form.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const ok = apply(() => addItem(items, input.value));
+  if (ok) input.value = "";
+});
+
+list.addEventListener("click", (event) => {
+  const button = event.target;
+  if (!(button instanceof HTMLButtonElement)) return;
+  const id = Number(button.dataset.id);
+  const action = button.dataset.action;
+
+  if (action === "borrow") {
+    apply(() => borrowItem(items, id, USER_ID));
+  } else if (action === "return") {
+    apply(() => returnItem(items, id));
+  } else if (action === "remove") {
+    apply(() => removeItem(items, id));
+  }
+});
 
 render(items);
 showMessage(`ยืมในชื่อ ${USER_ID}`, "info");
